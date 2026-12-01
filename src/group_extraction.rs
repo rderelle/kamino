@@ -11,9 +11,7 @@ use std::io::{self, Write};
 use std::sync::Mutex;
 
 use crate::io::{open_fasta, SpeciesInput};
-use crate::proba_filter::{
-    AtomicCountMinSketch, BloomFilter, CountMinSketch, BATCH, BLOOM_BITS, CMS_DEPTH, CMS_WIDTH,
-};
+use crate::kmer_counts::{KmerBuckets, KmerCounter, KmerCounts};
 use crate::recode::Alphabet;
 
 const START_CLUSTER_SPAN: usize = 10;
@@ -136,7 +134,7 @@ struct KmerHit {
     kmer: u64,
     start: usize,
     end: usize,
-    /// Exact for shared hits; a below-threshold bound is sufficient otherwise.
+    /// Number of species containing the k-mer if shared, 0 otherwise.
     occupancy: u32,
     shared: bool,
 }
@@ -251,7 +249,7 @@ fn extract_from_valid_segment(
     k: usize,
     k_mask: u64,
     bits_per_state: u32,
-    cms: &CountMinSketch,
+    counts: &KmerCounts,
     min_needed: u32,
     length_middle: usize,
     constant: usize,
@@ -270,9 +268,9 @@ fn extract_from_valid_segment(
     let mut end_anchors = Vec::new();
     let mut previous_hit: Option<KmerHit> = None;
 
-    // Roll a compact `k`-mer code over the segment, then query the completed,
-    // immutable CMS snapshot from the first pass for all `k`-mers of the segment
-    // (in one call, so that the sketch can prefetch its counters).
+    // Roll a compact `k`-mer code over the segment, then look up the occupancies
+    // counted by the first pass for all `k`-mers of the segment (in one call, so that
+    // the memory of each lookup can be prefetched).
     let mut roll = 0u64;
     let mut kmers = Vec::with_capacity(encoded.len() + 1 - k);
     for (pos, &a) in encoded.iter().enumerate() {
@@ -282,7 +280,7 @@ fn extract_from_valid_segment(
             kmers.push(roll);
         }
     }
-    let occupancies = cms.estimate_batch_for_anchors(&kmers, min_needed);
+    let occupancies = counts.occupancies(&kmers);
 
     // Comparisons between neighbouring `k`-mers find the bubble boundaries.
     for (start, (&kmer, &occupancy)) in kmers.iter().zip(&occupancies).enumerate() {
@@ -460,22 +458,17 @@ impl ProteomeInputCheck {
     }
 }
 
-fn count_species_kmers<F: FnMut(&[u64])>(
+/// Pass 1: report every `k`-mer code of a proteome (duplicates included) to `add`.
+fn count_species_kmers(
     input: &SpeciesInput,
     k: usize,
     k_mask: u64,
     alphabet: Alphabet,
     validate_proteome: bool,
-    mut increment: F,
+    mut add: impl FnMut(u64),
 ) -> Result<()> {
-    // Count each distinct `k`-mer at most once per species, which makes the
-    // sketch estimate species occupancy rather than raw copy number. `k`-mers are
-    // gathered in batches: the Bloom filter keeps those seen for the first time in
-    // the species (in order), which are then passed to `increment`.
     let rdr = open_fasta(&input.path)?;
     let mut r = FastaReader::new(rdr);
-    let mut bloom = BloomFilter::new(BLOOM_BITS);
-    let mut kmers = Vec::with_capacity(BATCH);
     let bits_per_state = alphabet.bits_per_state();
     let mut input_check = validate_proteome.then(ProteomeInputCheck::default);
     while let Some(rec) = r.next() {
@@ -505,17 +498,10 @@ fn count_species_kmers<F: FnMut(&[u64])>(
                 have += 1;
             }
             if have == k {
-                kmers.push(roll);
-                if kmers.len() == BATCH {
-                    bloom.retain_unseen(&mut kmers);
-                    increment(&kmers);
-                    kmers.clear();
-                }
+                add(roll);
             }
         }
     }
-    bloom.retain_unseen(&mut kmers);
-    increment(&kmers);
     if let Some(check) = input_check {
         check.validate(&input.path)?;
     }
@@ -537,7 +523,7 @@ fn extract_species_blocks(
     input: &SpeciesInput,
     k: usize,
     k_mask: u64,
-    cms: &CountMinSketch,
+    counts: &KmerCounts,
     min_needed: u32,
     length_middle: usize,
     constant: usize,
@@ -590,7 +576,7 @@ fn extract_species_blocks(
                         k,
                         k_mask,
                         bits_per_state,
-                        cms,
+                        counts,
                         min_needed,
                         length_middle,
                         constant,
@@ -614,7 +600,7 @@ fn extract_species_blocks(
                 k,
                 k_mask,
                 bits_per_state,
-                cms,
+                counts,
                 min_needed,
                 length_middle,
                 constant,
@@ -678,42 +664,32 @@ pub(crate) fn extract_groups(
     let n_threads = num_threads.max(1);
     let pool = ThreadPoolBuilder::new().num_threads(n_threads).build()?;
 
-    // Stage 2: count species occupancies. A single worker uses plain counters;
-    // concurrent workers share atomic counters until counting is complete.
-    eprintln!(" . pass 1: estimate k-mer occupancies");
+    // Stage 2: count species occupancies exactly. Each worker collects the k-mers of a
+    // proteome, then adds them to the count tables one table at a time.
+    eprintln!(" . pass 1: count k-mer occupancies");
     let count_progress = ProteomeProgress::new(n);
     count_progress.draw(0);
-    let cms = if n_threads == 1 {
-        let mut cms = CountMinSketch::new(CMS_WIDTH, CMS_DEPTH);
-        for input in inputs {
-            if let Err(error) =
-                count_species_kmers(input, k, k_mask, alphabet, validate_proteomes, |keys| {
-                    cms.increment_batch(keys)
-                })
-            {
-                count_progress.finish();
-                return Err(error);
-            }
-            count_progress.increment();
-        }
-        count_progress.finish();
-        cms
-    } else {
-        let cmsa = AtomicCountMinSketch::new(CMS_WIDTH, CMS_DEPTH);
-        let count_result = pool.install(|| {
-            inputs.par_iter().try_for_each(|input| {
+    let counter = KmerCounter::new(n, min_needed as usize);
+    let count_result = pool.install(|| {
+        inputs.par_iter().enumerate().try_for_each_init(
+            KmerBuckets::new,
+            |buckets, (sid, input)| {
+                buckets.clear();
                 let result =
-                    count_species_kmers(input, k, k_mask, alphabet, validate_proteomes, |keys| {
-                        cmsa.increment_batch(keys)
+                    count_species_kmers(input, k, k_mask, alphabet, validate_proteomes, |kmer| {
+                        buckets.push(kmer)
                     });
+                if result.is_ok() {
+                    counter.add_species(sid as u16, buckets);
+                }
                 count_progress.increment();
                 result
-            })
-        });
-        count_progress.finish();
-        count_result?;
-        cmsa.into_snapshot()
-    };
+            },
+        )
+    });
+    count_progress.finish();
+    count_result?;
+    let counts = counter.finish();
 
     // Stage 3: each worker extracts one species, then merges it into the global
     // structures under a lock, whatever the species completion order. Merging on
@@ -729,7 +705,7 @@ pub(crate) fn extract_groups(
                 input,
                 k,
                 k_mask,
-                &cms,
+                &counts,
                 min_needed,
                 length_middle,
                 constant,
@@ -814,6 +790,20 @@ mod tests {
         );
     }
 
+    /// K-mer codes of a proteome file, as counted by pass 1.
+    fn file_kmers(input: &SpeciesInput, alphabet: Alphabet, validate: bool) -> Result<Vec<u64>> {
+        let mut kmers = Vec::new();
+        count_species_kmers(
+            input,
+            8,
+            alphabet.packed_mask(8),
+            alphabet,
+            validate,
+            |kmer| kmers.push(kmer),
+        )?;
+        Ok(kmers)
+    }
+
     #[test]
     fn input_validation_preserves_counting_and_can_be_disabled() {
         let dir = tempfile::tempdir().unwrap();
@@ -836,33 +826,52 @@ mod tests {
             Some(crate::RecodeScheme::KGB6),
         ] {
             let alphabet = Alphabet::new(scheme);
-            let mut checked = Vec::new();
-            let mut unchecked = Vec::new();
-            count_species_kmers(&input, 8, alphabet.packed_mask(8), alphabet, true, |k| {
-                checked.extend_from_slice(k)
-            })
-            .unwrap();
-            count_species_kmers(&input, 8, alphabet.packed_mask(8), alphabet, false, |k| {
-                unchecked.extend_from_slice(k)
-            })
-            .unwrap();
-            assert_eq!(checked, unchecked);
+            let checked = file_kmers(&input, alphabet, true).unwrap();
+            assert_eq!(checked, file_kmers(&input, alphabet, false).unwrap());
             assert!(!checked.is_empty());
         }
         std::fs::write(&input.path, format!(">dna\n{}\n", "ACGT".repeat(3000))).unwrap();
         let alphabet = Alphabet::new(None);
-        let mut count = 0;
-        assert!(
-            count_species_kmers(&input, 8, alphabet.packed_mask(8), alphabet, true, |k| {
-                count += k.len()
-            })
-            .is_err()
-        );
-        assert_eq!(count, 0);
-        assert!(
-            count_species_kmers(&input, 8, alphabet.packed_mask(8), alphabet, false, |_| {})
-                .is_ok()
-        );
+        assert!(file_kmers(&input, alphabet, true).is_err());
+        assert!(file_kmers(&input, alphabet, false).is_ok());
+    }
+
+    #[test]
+    fn kmers_skip_line_breaks_and_do_not_span_records_or_invalid_residues() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("proteins.faa");
+        // 12 + 9 valid residues around B (invalid) in a wrapped record, then 8 and 7.
+        let data = ">a\nACDEFGHIK\nLMN\r\nBPQRSTVWYA\n>b\nCDEFGHIK\n>c\nLMNPQRS\n";
+        std::fs::write(&path, data).unwrap();
+        let input = SpeciesInput {
+            name: "example".into(),
+            path,
+        };
+        let alphabet = Alphabet::new(None);
+        let kmers = file_kmers(&input, alphabet, false).unwrap();
+        assert_eq!(kmers.len(), 5 + 2 + 1);
+        let pack = |aa: &[u8]| {
+            aa.iter()
+                .fold(0u64, |code, &b| (code << 5) | alphabet.encode(b) as u64)
+        };
+        assert_eq!(kmers[0], pack(b"ACDEFGHI"));
+        assert_eq!(kmers[4], pack(b"FGHIKLMN"));
+        assert_eq!(kmers[5], pack(b"PQRSTVWY"));
+        assert_eq!(kmers[7], pack(b"CDEFGHIK"));
+    }
+
+    #[test]
+    fn below_threshold_counts_do_not_change_anchor_boundaries() {
+        // Pass 2 reads the counts of k-mers below the threshold as 0.
+        for threshold in 1..=32 {
+            for left in 0..=32 {
+                for right in 0..=32 {
+                    let boundaries = |a, b| (a >= threshold && a > b, b >= threshold && a < b);
+                    let read = |count| if count < threshold { 0 } else { count };
+                    assert_eq!(boundaries(left, right), boundaries(read(left), read(right)));
+                }
+            }
+        }
     }
 
     #[test]
