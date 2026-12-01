@@ -80,9 +80,9 @@ mod group_extraction;
 mod group_filtering;
 mod group_sorting;
 mod io;
+mod kmer_counts;
 mod output;
 mod phylo;
-mod proba_filter;
 mod protein_prediction;
 mod recode;
 
