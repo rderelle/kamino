@@ -44,8 +44,8 @@
 //!
 //! - `kamino_alignment.fas` — the concatenated amino-acid alignment;
 //! - `kamino_missing.tsv` — the percentage of missing or masked sites per sample; and
-//! - `kamino_partitions.tsv` — zero-based coordinates and consensus protein names for the
-//!   retained variant groups.
+//! - `kamino_partitions.tsv` — zero-based coordinates, consensus protein names and protein
+//!   clusters for the retained variant groups (see below).
 //!
 //! `--nj` additionally writes `kamino_NJ.tree`, a neighbor-joining tree in Newick format.
 //! It uses F81-corrected distances with LG stationary amino-acid frequencies and is intended
@@ -66,16 +66,53 @@
 //! - `-c`/`--constant` controls how many constant anchor sites are added to each retained
 //!   variant group in the final alignment. It does not affect which variants are identified.
 //! - `-l`/`--length-middle` sets the maximum amino-acid length allowed between adjacent shared
-//!   anchors. At high divergences, longer alignments can be obtained with values up to around 
+//!   anchors. At high divergences, longer alignments can be obtained with values up to around
 //!   100 amino acids.
 //! - `-m`/`--mask` sets the minimum run of consecutive amino-acid differences to mask; use `0`
 //!   to disable this filtering.
 //! - `-r`/`--recode` enables the Dayhoff6, SR6, or KGB6 six-state recoding scheme for anchor
 //!   discovery. Output is still written using the original amino-acid alphabet.
 //!
+//! # Protein clusters (orthogroup-like units)
+//!
+//! Variant groups are clustered into orthogroup-like units, which can be used for the
+//! detection of outliers.
+//!
+//! Before the alignment is written, the filtered variant groups are clustered according to
+//! the proteins they were found in. Two variant groups are considered co-located in a sample
+//! when they are found in the same protein set. They are linked when co-located in more than
+//! half of the samples in which both are present, and clusters are the connected components
+//! of these links. Variant groups of the same cluster are placed next to each other in the
+//! alignment, and their cluster is reported in the partition file.
+//!
+//! This clustering uses a fixed majority threshold (no user-defined parameters) and is
+//! deterministic. It is deliberately stringent to avoid chaining: variant groups from
+//! different proteins are rarely merged, at the cost of occasionally splitting a protein
+//! into several clusters (e.g. variant groups found only in some isoforms).
+//!
+//! A partition file looks like this (columns are tab-separated):
+//!
+//! ```text
+//! start_pos  end_pos  length  consensus protein name  protein cluster
+//! 0          41       42      DNA gyrase subunit A    1
+//! 42         59       18      DNA gyrase subunit A    1
+//! 60         107      48      DNA gyrase subunit A    1
+//! 108        142      35      ribosomal protein L2    2
+//! 143        168      26      elongation factor Tu    3
+//! 169        175      7       elongation factor Tu    3
+//! ```
+//!
+//! Each line is one variant group (zero-based, inclusive coordinates). The variant groups of
+//! a cluster are adjacent, so each cluster occupies one continuous block of the alignment
+//! (positions 0 to 107 for cluster 1), and a cluster may contain a single variant group
+//! (cluster 2). Clusters are built from protein identifiers, not names, so two clusters can
+//! share a name (e.g. the paralogs GroEL1 and GroEL2, both often annotated as 'chaperonin
+//! GroEL').
+//!
 use anyhow::Context;
 use clap::Parser;
 
+mod group_clustering;
 mod group_extraction;
 mod group_filtering;
 mod group_sorting;
@@ -280,6 +317,10 @@ pub fn run_with_args(args: Args) -> anyhow::Result<()> {
         args.threads,
     )?;
     eprintln!(" . filtered variant groups: {}", res.partitions.len());
+    eprintln!(
+        " . protein clusters: {}",
+        res.partition_clusters.last().copied().unwrap_or(0)
+    );
 
     let (alen, amiss, aconstant) = output::write_outputs(
         &args.output,
@@ -287,6 +328,7 @@ pub fn run_with_args(args: Args) -> anyhow::Result<()> {
         res.concat,
         res.partitions,
         res.partition_names,
+        res.partition_clusters,
         args.nj,
         args.threads,
     )?;
