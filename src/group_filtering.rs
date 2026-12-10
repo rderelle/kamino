@@ -3,6 +3,7 @@ use anyhow::Result;
 use hashbrown::{HashMap, HashSet};
 use rayon::{prelude::*, ThreadPoolBuilder};
 
+use crate::group_clustering::{cluster_groups_by_protein, protein_keys_per_species};
 use crate::group_extraction::{BlockArena, RawGroup};
 use crate::group_sorting::{consensus_rows_by_isolate, RawDirectCandidate, SortedGroups};
 use crate::recode::Alphabet;
@@ -17,6 +18,8 @@ pub(crate) struct AlignmentResult {
     pub(crate) partitions: Vec<(usize, usize, usize)>,
     /// Consensus protein label for each partition.
     pub(crate) partition_names: Vec<String>,
+    /// One-based protein cluster of each partition; partitions of a cluster are adjacent.
+    pub(crate) partition_clusters: Vec<usize>,
 }
 
 struct CandidateGroup {
@@ -26,6 +29,8 @@ struct CandidateGroup {
     kept_len: usize,
     /// Consensus protein name for the partition table.
     name: String,
+    /// Per-species protein key used for clustering (see `protein_keys_per_species`).
+    proteins: Vec<u64>,
 }
 
 #[inline]
@@ -282,10 +287,19 @@ fn build_candidate_group(
         kept_rows.extend(keep_cols.iter().map(|&c| row[c]));
     }
 
+    let proteins = protein_keys_per_species(
+        raw.group
+            .occurrences
+            .iter()
+            .map(|occurrence| (occurrence.sid, occurrence.protein_id)),
+        n,
+    );
+
     Some(CandidateGroup {
         rows: kept_rows,
         kept_len,
         name,
+        proteins,
     })
 }
 
@@ -340,14 +354,28 @@ pub(crate) fn filter_groups(
             .collect()
     });
     candidates.sort_unstable_by_key(|(idx, _)| *idx);
-    let candidates: Vec<CandidateGroup> = candidates
+    let mut candidates: Vec<CandidateGroup> = candidates
         .into_iter()
         .map(|(_, candidate)| candidate)
         .collect();
-    let final_len: usize = candidates.iter().map(|cand| cand.kept_len).sum();
+    // Stage 8: cluster the retained groups by shared proteins, then make each cluster
+    // contiguous. Clusters are numbered by their first group in raw-candidate order and
+    // the stable sort keeps that order within clusters. Protein IDs are released before
+    // the alignment is assembled.
+    let proteins: Vec<Vec<u64>> = candidates
+        .iter_mut()
+        .map(|cand| std::mem::take(&mut cand.proteins))
+        .collect();
+    let cluster_ids = cluster_groups_by_protein(&proteins, n);
+    drop(proteins);
+    let mut candidates: Vec<(usize, CandidateGroup)> =
+        cluster_ids.into_iter().zip(candidates).collect();
+    candidates.sort_by_key(|(cluster, _)| *cluster);
+    let final_len: usize = candidates.iter().map(|(_, cand)| cand.kept_len).sum();
     let mut concat = vec![Vec::with_capacity(final_len); n];
-    // Stage 8: append retained columns to every species row and record partitions.
-    for cand in candidates {
+    let mut clusters = Vec::with_capacity(candidates.len());
+    // Stage 9: append retained columns to every species row and record partitions.
+    for (cluster, cand) in candidates {
         let blen = cand.kept_len;
         for (sid, row_out) in concat.iter_mut().enumerate().take(n) {
             let start = sid * blen;
@@ -355,6 +383,7 @@ pub(crate) fn filter_groups(
         }
         partitions.push((pos, pos + blen - 1, blen));
         names.push(cand.name);
+        clusters.push(cluster + 1);
         pos += blen;
     }
     Ok(AlignmentResult {
@@ -362,6 +391,7 @@ pub(crate) fn filter_groups(
         concat,
         partitions,
         partition_names: names,
+        partition_clusters: clusters,
     })
 }
 
@@ -821,6 +851,40 @@ mod tests {
         assert_eq!(result.concat[0], b"CDEFG".to_vec());
         assert_eq!(result.concat[1], b"CDEFG".to_vec());
         assert_eq!(result.concat[2], b"PPPPP".to_vec());
+    }
+
+    #[test]
+    fn groups_of_the_same_protein_are_made_adjacent_and_numbered() {
+        // Raw-candidate order: protein 7, protein 9, protein 7, then a group sharing
+        // protein 7 in only one of its two species (50%, so not linked).
+        let mut arena = BlockArena::new();
+        let mut raw_candidates = Vec::new();
+        for (key, rows, proteins) in [
+            (1u64, [b"C".as_slice(), b"D"], [7u32, 7]),
+            (2, [b"E".as_slice(), b"F"], [9, 9]),
+            (3, [b"G".as_slice(), b"H"], [7, 7]),
+            (4, [b"K".as_slice(), b"L"], [7, 8]),
+        ] {
+            let mut cand = candidate(&rows, &mut arena, 0);
+            cand.key = (key, key);
+            for (occurrence, protein_id) in cand.group.occurrences.iter_mut().zip(proteins) {
+                occurrence.protein_id = protein_id;
+            }
+            raw_candidates.push(cand);
+        }
+        let mut sorted = sorted_with_layout(&[b"C", b"D"], 1, 0);
+        sorted.arena = arena;
+        sorted.raw_candidates = raw_candidates;
+        sorted.alphabet = Alphabet::new(None);
+        let result = filter_groups(sorted, 1.0, 0, 0, 2).unwrap();
+
+        assert_eq!(result.concat[0], b"CGEK".to_vec());
+        assert_eq!(result.concat[1], b"DHFL".to_vec());
+        assert_eq!(
+            result.partitions,
+            vec![(0, 0, 1), (1, 1, 1), (2, 2, 1), (3, 3, 1)]
+        );
+        assert_eq!(result.partition_clusters, vec![1, 1, 2, 3]);
     }
 
     #[test]
