@@ -27,12 +27,14 @@ pub fn output_paths(out_base: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn write_outputs(
     out_base: &Path,
     species: &[String],
     concat: Vec<Vec<u8>>,
     partitions: Vec<(usize, usize, usize)>,
     partition_names: Vec<String>,
+    partition_clusters: Vec<usize>,
     generate_nj: bool,
     threads: usize,
 ) -> Result<(usize, f64, f64)> {
@@ -91,13 +93,20 @@ pub fn write_outputs(
     }
     tw.flush()?;
     // Partitions use the coordinates returned by the extraction pipeline and keep
-    // the chosen consensus protein label next to each block.
+    // the chosen consensus protein label and protein cluster next to each block.
     let mut pw = BufWriter::new(
         File::create(&partitions_path).with_context(|| format!("create {:?}", partitions_path))?,
     );
-    writeln!(pw, "start_pos\tend_pos\tlength\tconsensus protein name")?;
-    for ((s, e, l), n) in partitions.into_iter().zip(partition_names) {
-        writeln!(pw, "{}\t{}\t{}\t{}", s, e, l, n)?;
+    writeln!(
+        pw,
+        "start_pos\tend_pos\tlength\tconsensus protein name\tprotein cluster"
+    )?;
+    for (((s, e, l), n), c) in partitions
+        .into_iter()
+        .zip(partition_names)
+        .zip(partition_clusters)
+    {
+        writeln!(pw, "{}\t{}\t{}\t{}\t{}", s, e, l, n, c)?;
     }
     pw.flush()?;
     if generate_nj {
