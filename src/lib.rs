@@ -114,9 +114,10 @@
 //!   resolved from the directory of this file, so it can be moved together with the
 //!   proteome files.
 //!
-//! For bacterial genome assemblies rather than predicted proteomes, add `--genomes`. Kamino
-//! then performs a fast, approximate protein prediction in a temporary directory before
-//! building the alignment.
+//! For **bacterial** isolates, the phylogenomic alignment can also be generated directly 
+//! from genome assemblies by selecting the `--genomes` argument, using either `-i` or `-I`. 
+//! In this case, an ultra-fast but approximate protein prediction is performed, with 
+//! predicted proteomes stored in a temporary directory.
 //!
 //! # Output
 //!
