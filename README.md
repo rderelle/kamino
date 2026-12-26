@@ -12,9 +12,8 @@
 
 Builds an amino acid alignment in a reference-free, alignment-free manner from a set of proteomes. Not ‘better’ than traditional marker-based pipelines, but simpler and much faster to run. Typical usages range from between-strains to within-family (prokaryotes) or within-phylum (eukaryotes) phylogenetic analyses.
 
-See [documentation](https://docs.rs/kamino-cli/latest/kamino_cli/)
+See [documentation](https://docs.rs/kamino-cli/latest/kamino_cli/) for more details.
 
-<br>
 
 ## Installation
 ```bash
@@ -49,14 +48,14 @@ Input consists of proteome files in FASTA format (gzipped or not), with one file
 
 Alternatively, the path of input files can be provided in a headerless tab-delimited file using the `-I` argument. This is useful when file names do not encode the sample name or when proteomes are located in multiple directories. The first column of the tab-delimited file should contain the isolate names in the final alignment and the second column the path of proteome files.
 ```bash
-species_soil    new_assemblies/proteins.fas.gz
-ncbi_species_1    ncbi/GCA_00076868/proteome.fa.gz
-ncbi_species_2    ncbi/GCA_01092864/proteome.fa.gz
+species_soil  new_assemblies/proteins.fas.gz
+ncbi_species_1  ncbi/GCA_00076868/proteome.fa.gz
+ncbi_species_2  ncbi/GCA_01092864/proteome.fa.gz
 ```
 For **bacterial** isolates, the phylogenomic alignment can also be generated directly from genome assemblies by selecting the `--genomes` argument, using either `-i` or `-I`. In this case, an ultra-fast but approximate protein prediction is performed, with predicted proteomes stored in a temporary directory.
 
 ### output
-kamino outputs a FASTA amino acid alignment, a file containing the percentage of missing data per isolate, a file containing variant group coordinates in the FASTA alignment, with their consensus protein names and orthogroup-like clusters, and a log file. By default, these output files use the prefix 'kamino', but this can be changed with the `-o` argument.
+kamino outputs a FASTA amino acid alignment, a file containing the percentage of missing data per isolate, a file containing variant group coordinates in the FASTA alignment, with their consensus protein names and orthogroup-like clusters, and a log file. By default, these output files use the prefix 'kamino', but this can be changed with the `-o` argument (e.g. -o new_directory/test; the directory is created if it does not exist).
 
 Additionally, a midpoint-rooted Neighbour-joining tree can be generated together with other output files by selecting the `--nj` optional argument.
 
