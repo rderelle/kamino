@@ -5,12 +5,12 @@
 //!
 //! <br>
 //!
-//! - [how it works](#how-it-works)
+//! - [How it works](#how-it-works)
 //! - [When the logic breaks down](#when-the-logic-breaks-down)
 //! - [Usage](#usage)
-//! - [input](#input)
-//! - [output](#output)
-//! - [parameters](#choosing-parameters)
+//! - [Input](#input)
+//! - [Output](#output)
+//! - [Choosing parameters](#choosing-parameters)
 //! - [Protein clusters](#protein-clusters-orthogroup-like-units)
 //!
 //! # How it works
@@ -36,7 +36,7 @@
 //! estimated (since v2.5.0):
 //!
 //! <p align="center">
-//!   <img src="https://raw.githubusercontent.com/rderelle/kamino/main/images/wokflow_kamino.svg" alt="kamino workflow" width="100%">
+//!   <img src="https://raw.githubusercontent.com/rderelle/kamino/main/images/workflow_kamino.svg" alt="kamino workflow" width="100%">
 //! </p>
 //!
 //! 1. **Pass 1: count.** The occupancy of each k-mer is the number of samples containing it.
@@ -109,18 +109,21 @@
 //!   `.faa`, or `.fna` file in a directory. The same extensions followed by `.gz` are also
 //!   accepted. A filename without its FASTA and compression extensions becomes the sample
 //!   name (for example, `isolate.1.faa.gz` becomes `isolate.1`).
-//! - **Manifest input** (`-I`, `--input-file`) reads a headerless, two-column TSV containing
-//!   `sample_name<TAB>proteome_path` on each line. Relative paths are resolved from the
-//!   manifest's directory, so a manifest can be moved together with its input files.
+//! - **Table input** (`-I`, `--input-file`) reads a two-column, tab-delimited file without
+//!   header, containing `sample_name<TAB>proteome_path` on each line. Relative paths are
+//!   resolved from the directory of this file, so it can be moved together with the
+//!   proteome files.
 //!
-//! For bacterial genome assemblies rather than predicted proteomes, add `--genomes`. Kamino
-//! then performs a fast, approximate protein prediction in a temporary directory before
-//! building the alignment.
+//! For **bacterial** isolates, the phylogenomic alignment can also be generated directly 
+//! from genome assemblies by selecting the `--genomes` argument, using either `-i` or `-I`. 
+//! In this case, an ultra-fast but approximate protein prediction is performed, with 
+//! predicted proteomes stored in a temporary directory.
 //!
 //! # Output
 //!
-//! `--output` is a filename prefix, not a directory. With the default prefix `kamino`, the
-//! application writes:
+//! `--output` is a filename prefix, not a directory. It can include a directory, which is
+//! created if it does not exist (for example, `-o results/run1`). With the default prefix
+//! `kamino`, the application writes:
 //!
 //! - `kamino_alignment.fas` — the concatenated amino-acid alignment;
 //! - `kamino_missing.tsv` — the percentage of missing or masked sites per sample;
@@ -224,7 +227,7 @@ pub struct Args {
     #[arg(short = 'I', long = "input-file", help_heading = "Main parameters")]
     pub input_file: Option<std::path::PathBuf>,
 
-    /// Prefix for output files
+    /// Prefix for output files; its directory is created if needed.
     #[arg(
         short,
         long,
@@ -333,9 +336,13 @@ fn print_startup_banner(args: &Args, k: usize, constant: usize, log: &RunLog) {
 
 /// Validate arguments, collect inputs, run the analysis, and write output files. What
 /// is printed is also written to `<prefix>.log`, with the run time or the error that
-/// stopped the run.
+/// stopped the run. The directory of the output files is created if it does not exist.
 pub fn run_with_args(args: Args) -> anyhow::Result<()> {
     let paths = output::output_paths(&args.output);
+    if let Some(dir) = args.output.parent() {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("cannot create the output directory {}", dir.display()))?;
+    }
     let log = RunLog::create(&paths.log)?;
     let result = run(&args, &paths, &log);
     let closed = log.finish(&result);
