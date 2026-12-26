@@ -4,7 +4,7 @@
 //! deterministic output files against the checked-in expected results.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use kamino_cli::{run_with_args, Args, RecodeScheme};
 
@@ -182,4 +182,70 @@ fn proteome_output_is_identical_across_thread_counts_and_repeated_runs() {
         "1-thread and 4-thread output differs"
     );
     assert_eq!(outputs[1], outputs[2], "repeated 4-thread output differs");
+}
+
+fn log_args(output: PathBuf, input: &str, genomes: bool) -> Args {
+    Args {
+        input: Some(Path::new(input).canonicalize().unwrap()),
+        input_file: None,
+        genomes,
+        k: None,
+        min_freq: 0.85,
+        output,
+        constant: None,
+        length_middle: 35,
+        mask: 5,
+        threads: 2,
+        recode: Some(RecodeScheme::Dayhoff6),
+        nj: true,
+    }
+}
+
+#[test]
+fn the_run_is_logged() {
+    let out = tempfile::tempdir().unwrap();
+    for (input, genomes) in [
+        ("tests/data/test_3diff/input", false),
+        ("tests/data/test_genomes/input", true),
+    ] {
+        run_with_args(log_args(out.path().join("kamino"), input, genomes)).unwrap();
+        let log = fs::read_to_string(out.path().join("kamino.log")).unwrap();
+        let lines: Vec<&str> = log.lines().collect();
+        assert!(lines[0].starts_with("command: "), "{log}");
+        assert!(lines[1].starts_with("kamino "), "{log}");
+        assert!(lines[2].starts_with("parameters: "), "{log}");
+        for section in [
+            "# process input files",
+            " . pass 1: count k-mer occupancies",
+            " . pass 2: extract sequences",
+            "# analyse variant groups",
+            "# build NJ tree",
+            "# output files",
+            " . NJ tree",
+        ] {
+            assert!(lines.contains(&section), "{section} missing:\n{log}");
+        }
+        assert_eq!(
+            lines.contains(&" . predict proteins from bacterial genomes"),
+            genomes,
+            "{log}"
+        );
+        assert!(lines.last().unwrap().starts_with("total time: "), "{log}");
+        // No progress bar.
+        assert!(!log.contains('\r') && !log.contains('\x1b'), "{log}");
+    }
+}
+
+#[test]
+fn the_log_ends_with_the_error_that_stopped_the_run() {
+    let out = tempfile::tempdir().unwrap();
+    let mut args = log_args(
+        out.path().join("kamino"),
+        "tests/data/test_3diff/input",
+        false,
+    );
+    args.min_freq = 0.1;
+    let error = run_with_args(args).unwrap_err().to_string();
+    let log = fs::read_to_string(out.path().join("kamino.log")).unwrap();
+    assert!(log.ends_with(&format!("Error: {error}\n")), "{log}");
 }

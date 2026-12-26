@@ -6,7 +6,23 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-pub fn output_paths(out_base: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+use crate::run_log::{say, RunLog};
+
+/// Paths of the output files, derived from the `-o` prefix.
+pub struct OutputPaths {
+    /// Concatenated alignment.
+    pub alignment: PathBuf,
+    /// Missing data per sample.
+    pub missing: PathBuf,
+    /// Coordinates, protein names and clusters of the variant groups.
+    pub partitions: PathBuf,
+    /// NJ tree (`--nj`).
+    pub tree: PathBuf,
+    /// Run log.
+    pub log: PathBuf,
+}
+
+pub fn output_paths(out_base: &Path) -> OutputPaths {
     // Derive all output filenames from one prefix so `-o results/foo` writes
     // `results/foo_alignment.fas`, `results/foo_missing.tsv`, and so on.
     fn build_path(base: &Path, suffix: &str, ext: &str) -> PathBuf {
@@ -19,17 +35,18 @@ pub fn output_paths(out_base: &Path) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
         path.push(name);
         path
     }
-    (
-        build_path(out_base, "_alignment", "fas"),
-        build_path(out_base, "_missing", "tsv"),
-        build_path(out_base, "_partitions", "tsv"),
-        build_path(out_base, "_NJ", "tree"),
-    )
+    OutputPaths {
+        alignment: build_path(out_base, "_alignment", "fas"),
+        missing: build_path(out_base, "_missing", "tsv"),
+        partitions: build_path(out_base, "_partitions", "tsv"),
+        tree: build_path(out_base, "_NJ", "tree"),
+        log: build_path(out_base, "", "log"),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn write_outputs(
-    out_base: &Path,
+    paths: &OutputPaths,
     species: &[String],
     concat: Vec<Vec<u8>>,
     partitions: Vec<(usize, usize, usize)>,
@@ -37,10 +54,10 @@ pub fn write_outputs(
     partition_clusters: Vec<usize>,
     generate_nj: bool,
     threads: usize,
+    log: &RunLog,
 ) -> Result<(usize, f64, f64)> {
     // Calculate overall missingness once before writing the FASTA rows.
-    let (fas_path, tsv_path, partitions_path, tree_path) = output_paths(out_base);
-    let mut w = BufWriter::new(File::create(&fas_path)?);
+    let mut w = BufWriter::new(File::create(&paths.alignment)?);
     let total_len = concat.first().map(|v| v.len()).unwrap_or(0);
     let total_pos = total_len * species.len();
     let total_missing: usize = concat
@@ -81,7 +98,7 @@ pub fn write_outputs(
     }
     w.flush()?;
     // Per-species missingness helps users identify problematic samples.
-    let mut tw = BufWriter::new(File::create(&tsv_path)?);
+    let mut tw = BufWriter::new(File::create(&paths.missing)?);
     writeln!(tw, "species\tpct_missing")?;
     for (sid, name) in species.iter().enumerate() {
         let len = concat[sid].len().max(1);
@@ -95,7 +112,8 @@ pub fn write_outputs(
     // Partitions use the coordinates returned by the extraction pipeline and keep
     // the chosen consensus protein label and protein cluster next to each block.
     let mut pw = BufWriter::new(
-        File::create(&partitions_path).with_context(|| format!("create {:?}", partitions_path))?,
+        File::create(&paths.partitions)
+            .with_context(|| format!("create {:?}", paths.partitions))?,
     );
     writeln!(
         pw,
@@ -110,11 +128,11 @@ pub fn write_outputs(
     }
     pw.flush()?;
     if generate_nj {
-        eprintln!("# build NJ tree");
+        say!(log, "# build NJ tree");
         // Tree generation is optional because it adds an O(n²·L) distance pass;
         let tree = crate::phylo::nj_tree_newick(species, &concat, threads)
             .map_err(|e| anyhow::anyhow!(e))?;
-        let mut tw = BufWriter::new(File::create(&tree_path)?);
+        let mut tw = BufWriter::new(File::create(&paths.tree)?);
         writeln!(tw, "{}", tree)?;
         tw.flush()?;
     }

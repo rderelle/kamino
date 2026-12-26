@@ -5,7 +5,7 @@
 
 <br><br>
 <p align="center">
-  <img src="logo_kamino.svg" alt="kamino logo" width="400">
+  <img src="https://raw.githubusercontent.com/rderelle/kamino/main/images/logo_kamino.svg" alt="kamino logo" width="400">
 </p>
 
 <br><br>
@@ -53,9 +53,9 @@ ncbi_species_2    ncbi/GCA_01092864/proteome.fa.gz
 For **bacterial** isolates, the phylogenomic alignment can also be generated directly from genome assemblies by selecting the `--genomes` argument, using either `-i` or `-I`. In this case, an ultra-fast but approximate protein prediction is performed, with predicted proteomes stored in a temporary directory.
 
 ### output
-kamino outputs a FASTA amino acid alignment, a file containing the percentage of missing data per isolate, and a file containing variant group coordinates in the FASTA alignment, with their consensus protein names and orthogroup-like clusters. By default, these output files use the prefix 'kamino_', but this can be changed with the `-o` argument.
+kamino outputs a FASTA amino acid alignment, a file containing the percentage of missing data per isolate, a file containing variant group coordinates in the FASTA alignment, with their consensus protein names and orthogroup-like clusters, and a log file. By default, these output files use the prefix 'kamino', but this can be changed with the `-o` argument.
 
-Additionally, a Neighbour-joining tree can be generated together with other output files by selecting the `--nj` optional argument.
+Additionally, a midpoint-rooted Neighbour-joining tree can be generated together with other output files by selecting the `--nj` optional argument.
 
 ## Documentation
 More information is available in the [documentation](https://docs.rs/kamino-cli/latest/kamino_cli/). The algorithm is also described in the manuscript mentioned below. Please note that, as of v2.3.0, kamino uses plain amino acids by default rather than recoding them into a 6-letter scheme.

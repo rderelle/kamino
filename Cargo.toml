@@ -1,8 +1,8 @@
 [package]
 name = "kamino-cli"
-version = "2.6.0"
+version = "2.7.0"
 edition = "2021"
-description = "Build phylogenomic datasets in seconds."
+description = "Build amino acid phylogenomic datasets in seconds."
 license = "MIT"
 repository = "https://github.com/rderelle/kamino"
 readme = "README.md"
