@@ -109,9 +109,10 @@
 //!   `.faa`, or `.fna` file in a directory. The same extensions followed by `.gz` are also
 //!   accepted. A filename without its FASTA and compression extensions becomes the sample
 //!   name (for example, `isolate.1.faa.gz` becomes `isolate.1`).
-//! - **Manifest input** (`-I`, `--input-file`) reads a headerless, two-column TSV containing
-//!   `sample_name<TAB>proteome_path` on each line. Relative paths are resolved from the
-//!   manifest's directory, so a manifest can be moved together with its input files.
+//! - **Table input** (`-I`, `--input-file`) reads a two-column, tab-delimited file without
+//!   header, containing `sample_name<TAB>proteome_path` on each line. Relative paths are
+//!   resolved from the directory of this file, so it can be moved together with the
+//!   proteome files.
 //!
 //! For bacterial genome assemblies rather than predicted proteomes, add `--genomes`. Kamino
 //! then performs a fast, approximate protein prediction in a temporary directory before
