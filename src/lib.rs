@@ -31,7 +31,9 @@
 //! memory usage is dominated by the amount of extracted sequences, which decreases at high
 //! divergence.
 //!
-//! kamino workflow, with parameters in green:
+//! kamino workflow, with parameters in green. Compared to the published version, amino acid
+//! recoding is now optional (since v2.3.0) and k-mers are counted exactly rather than
+//! estimated (since v2.5.0):
 //!
 //! <p align="center">
 //!   <img src="https://raw.githubusercontent.com/rderelle/kamino/main/images/wokflow_kamino.svg" alt="kamino workflow" width="100%">
