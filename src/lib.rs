@@ -1,25 +1,103 @@
-//! Build phylogenomic amino-acid alignments directly from proteomes.
+//! <br><br>
+//! <p align="center">
+//!   <img src="https://raw.githubusercontent.com/rderelle/kamino/main/images/logo_kamino.svg" alt="kamino logo" width="400">
+//! </p>
 //!
-//! `kamino` finds exact k-mer anchors shared across samples, extracts the variable regions
-//! between adjacent anchors, and concatenates the retained regions into an alignment. This
-//! avoids choosing a reference genome or first defining a fixed set of marker genes. It is
-//! intended as a fast way to generate datasets for comparisons ranging from closely related
-//! isolates to broader bacterial, archaeal, and eukaryotic groups.
+//! <br>
 //!
-//! This crate contains the command-line application's reusable entry point. Most users should
-//! install and run the `kamino` executable; callers embedding it can construct [`Args`] and
-//! pass them to [`run_with_args`].
+//! - [how it works](#how-it-works)
+//! - [When the logic breaks down](#when-the-logic-breaks-down)
+//! - [Usage](#usage)
+//! - [input](#input)
+//! - [output](#output)
+//! - [parameters](#choosing-parameters)
+//! - [Protein clusters](#protein-clusters-orthogroup-like-units)
 //!
-//! # Quick start
+//! # How it works
 //!
-//! Put one proteome FASTA file per sample in a directory, then run:
+//! kamino builds amino acid alignments from proteome files in an alignment- and
+//! reference-free manner. It is very fast and easy to use, since it needs no marker genes,
+//! orthogroups or multiple sequence alignments.
 //!
-//! ```text
-//! kamino --input-directory proteomes --output results/run1 --threads 4
+//! Like most alignment-free methods, it considers the characters found between two anchors
+//! (k-mers) to be homologous. kamino identifies sequences of equal length between anchors
+//! shared across samples, named variant groups, and concatenates their pseudoalignments into
+//! a final alignment.
+//!
+//! The main advantage of kamino over other alignment- and reference-free methods is its low
+//! memory usage: it does not store the entire k-mer diversity. Instead, it first counts k-mer
+//! occurrences across isolates (pass 1), and then extracts only the protein regions that form
+//! a valley in these counts, i.e. that contain variants (pass 2). In doing so, kamino's
+//! memory usage is dominated by the amount of extracted sequences, which decreases at high
+//! divergence.
+//!
+//! kamino workflow, with parameters in green:
+//!
+//! <p align="center">
+//!   <img src="https://raw.githubusercontent.com/rderelle/kamino/main/images/wokflow_kamino.svg" alt="kamino workflow" width="100%">
+//! </p>
+//!
+//! 1. **Pass 1: count.** The occupancy of each k-mer is the number of samples containing it.
+//!    A k-mer is *shared* when its occupancy is at least `-f` times the number of samples.
+//! 2. **Pass 2: extract.** Along each protein, a shared k-mer followed by a less frequent one
+//!    is a left anchor, and a shared k-mer preceded by a less frequent one is a right anchor:
+//!    the occupancy drops where a variable region starts and rises where it ends. Each left
+//!    anchor is paired with the most frequent right anchor within `-l` amino acids. Sequences
+//!    found between the same two anchors form a *variant group*.
+//! 3. **Select and deduplicate.** Each variant group is reduced to a single length, and
+//!    groups that overlap a better supported one are removed.
+//! 4. **Collapse, mask and filter.** Each variant group is reduced to one sequence per
+//!    sample, suspicious sequences are masked, and poorly covered columns are removed. The
+//!    group is then trimmed to its first and last variable positions, and `-c` positions of
+//!    the right anchor are added to provide constant sites.
+//! 5. **Concatenate.** The variant groups are ordered by protein cluster and concatenated.
+//!
+//! # When the logic breaks down
+//!
+//! The main limitation of this approach, like similar anchor-based algorithms, is that the
+//! variant identification depends on the presence of anchors shared across isolates. So the
+//! sensitivity of kamino (ie, length of output alignment) decreases with the diversity of the
+//! dataset. As shown in the manuscript, kamino remained effective up to the family level in
+//! prokaryotes and the phylum level in eukaryotes. On the other side of the diversity
+//! spectrum, it is not ideal for within species analyses since intergenic and synonymous
+//! variants are missed, although it depends on the question being asked.
+//!
+//! The method relies on one assumption: *sequences of the same length found between the same
+//! two anchors are homologous, position by position*. This assumption can fail in the
+//! following situations:
+//! - sequences are homologous but not orthologous: this happens when a gene has several
+//!   copies and some isolates only have one of them, for example because their proteome is
+//!   incomplete. In isolates with several copies, kamino collapses these into a strict
+//!   consensus, in which the positions that differ between copies are masked (`X`). If enough
+//!   isolates have several copies (more than 15% with the default `-f`), these positions
+//!   contain too much missing data and are removed.
+//! - sequences of the same length can be misaligned: this happens when a sequence contains
+//!   two indels that compensate each other (an insertion and a deletion of the same size).
+//!   Its length is unchanged, but the positions between the two indels are shifted.
+//!   Micro-inversions have a similar effect. Since shifted positions usually differ from
+//!   those of the other isolates, kamino masks (`X`) the whole sequence when it has at least
+//!   `-m` consecutive differences (5 by default) from the majority consensus of its variant
+//!   group. Shorter misalignments are not detected.
+//!
+//! The method is therefore not infallible, but the impact of these errors is expected to be
+//! limited: variant groups are short and come from a large number of proteins, so each error
+//! only affects a small fraction of the alignment.
+//!
+//! # Usage
+//!
+//! ```bash
+//! # standard analysis of proteomes using 4 CPUs
+//! kamino -i <input_dir> -t 4
+//!
+//! # also get a NJ tree
+//! kamino -i <input_dir> -t 4 --nj
+//!
+//! # use bacterial genome assemblies as input instead
+//! kamino -i <input_dir> -t 4 --genomes
+//!
+//! # get a longer alignment by lowering the minimum sample occupancy per position
+//! kamino -i <input_dir> -t 4 -f 0.75
 //! ```
-//!
-//! The output directory (`results` above) must already exist. Run `kamino --help` for the
-//! complete and authoritative list of options and their defaults.
 //!
 //! # Input
 //!
@@ -33,9 +111,9 @@
 //!   `sample_name<TAB>proteome_path` on each line. Relative paths are resolved from the
 //!   manifest's directory, so a manifest can be moved together with its input files.
 //!
-//! For bacterial genome assemblies rather than predicted proteomes, add `--genomes`.
-//! Kamino then performs a fast, approximate protein prediction in a temporary directory
-//! before building the alignment.
+//! For bacterial genome assemblies rather than predicted proteomes, add `--genomes`. Kamino
+//! then performs a fast, approximate protein prediction in a temporary directory before
+//! building the alignment.
 //!
 //! # Output
 //!
@@ -68,11 +146,11 @@
 //!   while `-k 7` gives longer alignments at high divergences.
 //! - `-c`/`--constant` controls how many constant anchor sites are added to each retained
 //!   variant group in the final alignment. It does not affect which variants are identified.
-//! - `-l`/`--length-middle` sets the maximum amino-acid length allowed between adjacent shared
-//!   anchors. At high divergences, longer alignments can be obtained with values up to around
-//!   100 amino acids.
-//! - `-m`/`--mask` sets the minimum run of consecutive amino-acid differences to mask; use `0`
-//!   to disable this filtering.
+//! - `-l`/`--length-middle` sets the maximum amino-acid length allowed between adjacent
+//!   shared anchors. At high divergences, longer alignments can be obtained with values up to
+//!   around 100 amino acids.
+//! - `-m`/`--mask` sets the minimum run of consecutive amino-acid differences to mask; use
+//!   `0` to disable this filtering.
 //! - `-r`/`--recode` enables the Dayhoff6, SR6, or KGB6 six-state recoding scheme for anchor
 //!   discovery. Output is still written using the original amino-acid alphabet.
 //!
@@ -90,8 +168,8 @@
 //!
 //! This clustering uses a fixed majority threshold (no user-defined parameters) and is
 //! deterministic. It is deliberately stringent to avoid chaining: variant groups from
-//! different proteins are rarely merged, at the cost of occasionally splitting a protein
-//! into several clusters (e.g. variant groups found only in some isoforms).
+//! different proteins are rarely merged, at the cost of occasionally splitting a protein into
+//! several clusters (e.g. variant groups found only in some isoforms).
 //!
 //! A partition file looks like this (columns are tab-separated):
 //!
@@ -111,7 +189,6 @@
 //! (cluster 2). Clusters are built from protein identifiers, not names, so two clusters can
 //! share a name (e.g. the paralogs GroEL1 and GroEL2, both often annotated as 'chaperonin
 //! GroEL').
-//!
 use anyhow::Context;
 use clap::Parser;
 
