@@ -13,6 +13,7 @@ use std::sync::Mutex;
 use crate::io::{open_fasta, SpeciesInput};
 use crate::kmer_counts::{KmerBuckets, KmerCounter, KmerCounts};
 use crate::recode::Alphabet;
+use crate::run_log::{say, RunLog};
 
 const START_CLUSTER_SPAN: usize = 10;
 
@@ -649,6 +650,7 @@ pub(crate) fn extract_groups(
     alphabet: Alphabet,
     num_threads: usize,
     validate_proteomes: bool,
+    log: &RunLog,
 ) -> Result<RawExtractedGroups> {
     // Stage 1: determine the occupancy threshold and build a deterministic local
     // Rayon pool instead of changing the process-global pool.
@@ -666,7 +668,7 @@ pub(crate) fn extract_groups(
 
     // Stage 2: count species occupancies exactly. Each worker collects the k-mers of a
     // proteome, then adds them to the count tables one table at a time.
-    eprintln!(" . pass 1: count k-mer occupancies");
+    say!(log, " . pass 1: count k-mer occupancies");
     let count_progress = ProteomeProgress::new(n);
     count_progress.draw(0);
     let counter = KmerCounter::new(n, min_needed as usize);
@@ -694,7 +696,7 @@ pub(crate) fn extract_groups(
     // Stage 3: each worker extracts one species, then merges it into the global
     // structures under a lock, whatever the species completion order. Merging on
     // the workers keeps the number of busy threads to the number requested.
-    eprintln!(" . pass 2: extract sequences");
+    say!(log, " . pass 2: extract sequences");
     let extraction_progress = ProteomeProgress::new(n);
     extraction_progress.draw(0);
     let merger = Mutex::new(Merger::new(n, min_needed as usize));
