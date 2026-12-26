@@ -249,3 +249,31 @@ fn the_log_ends_with_the_error_that_stopped_the_run() {
     let log = fs::read_to_string(out.path().join("kamino.log")).unwrap();
     assert!(log.ends_with(&format!("Error: {error}\n")), "{log}");
 }
+
+#[test]
+fn the_output_directory_is_created() {
+    let out = tempfile::tempdir().unwrap();
+    // Several levels can be missing, and an existing directory is reused.
+    let dir = out.path().join("new/directory");
+    for (input, genomes) in [
+        ("tests/data/test_3diff/input", false),
+        ("tests/data/test_genomes/input", true),
+    ] {
+        run_with_args(log_args(dir.join("test"), input, genomes)).unwrap();
+        assert!(dir.join("test_alignment.fas").exists());
+        assert!(dir.join("test.log").exists());
+    }
+    // A file in place of the directory is an error.
+    let error = run_with_args(log_args(
+        dir.join("test.log/test"),
+        "tests/data/test_3diff/input",
+        false,
+    ))
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cannot create the output directory"),
+        "{error}"
+    );
+}
