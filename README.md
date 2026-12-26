@@ -12,6 +12,7 @@
 
 Builds an amino acid alignment in a reference-free, alignment-free manner from a set of proteomes. Not ‘better’ than traditional marker-based pipelines, but simpler and much faster to run. Typical usages range from between-strains to within-family (prokaryotes) or within-phylum (eukaryotes) phylogenetic analyses.
 
+See [documentation](https://docs.rs/kamino-cli/latest/kamino_cli/)
 
 ## Installation
 ```bash
@@ -57,13 +58,10 @@ kamino outputs a FASTA amino acid alignment, a file containing the percentage of
 
 Additionally, a midpoint-rooted Neighbour-joining tree can be generated together with other output files by selecting the `--nj` optional argument.
 
-## Documentation
-More information is available in the [documentation](https://docs.rs/kamino-cli/latest/kamino_cli/). The algorithm is also described in the manuscript mentioned below. Please note that, as of v2.3.0, kamino uses plain amino acids by default rather than recoding them into a 6-letter scheme.
-
-## Citation
+## reference
 > Romain Derelle, John A. Lees and Leonid Chindelevitch. 2026.
 > kamino: fast proteome-wide variant calling for amino acid phylogenomics.
 > [Molecular Biology and Evolution](https://academic.oup.com/mbe/article/43/10/msag250/8840831)
 
 ---
-This codebase is provided under the MIT License. Some parts of the code were drafted using AI assistance.
+This codebase is provided under the MIT License. Most of the code was drafted with AI assistance.
