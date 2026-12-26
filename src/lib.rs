@@ -43,13 +43,16 @@
 //! application writes:
 //!
 //! - `kamino_alignment.fas` — the concatenated amino-acid alignment;
-//! - `kamino_missing.tsv` — the percentage of missing or masked sites per sample; and
+//! - `kamino_missing.tsv` — the percentage of missing or masked sites per sample;
 //! - `kamino_partitions.tsv` — zero-based coordinates, consensus protein names and protein
-//!   clusters for the retained variant groups (see below).
+//!   clusters for the retained variant groups (see below); and
+//! - `kamino.log` — what is printed during the run (without the progress bars), after the
+//!   command line and followed by the run time or by the error that stopped it.
 //!
-//! `--nj` additionally writes `kamino_NJ.tree`, a neighbor-joining tree in Newick format.
-//! It uses F81-corrected distances with LG stationary amino-acid frequencies and is intended
-//! as a quick overview, not as a replacement for detailed phylogenetic inference.
+//! `--nj` additionally writes `kamino_NJ.tree`, a midpoint-rooted neighbor-joining tree in
+//! Newick format. It uses F81-corrected distances with LG stationary amino-acid frequencies
+//! and is intended as a quick overview, not as a replacement for detailed phylogenetic
+//! inference.
 //!
 //! # Choosing parameters
 //!
@@ -122,8 +125,12 @@ mod output;
 mod phylo;
 mod protein_prediction;
 mod recode;
+mod run_log;
 
 pub use recode::RecodeScheme;
+
+use output::OutputPaths;
+use run_log::{say, RunLog};
 
 #[derive(Parser, Debug)]
 #[command(name = "kamino", author, version, about)]
@@ -213,7 +220,7 @@ pub struct Args {
     pub nj: bool,
 }
 
-fn print_startup_banner(args: &Args, k: usize, constant: usize) {
+fn print_startup_banner(args: &Args, k: usize, constant: usize, log: &RunLog) {
     let mut parameters = Vec::new();
 
     if let Some(input) = args.input.as_ref() {
@@ -241,15 +248,25 @@ fn print_startup_banner(args: &Args, k: usize, constant: usize) {
         parameters.push("nj=true".to_string());
     }
 
-    eprintln!("kamino {}", env!("CARGO_PKG_VERSION"));
-    eprintln!("parameters: {}", parameters.join(" "));
+    say!(log, "kamino {}", env!("CARGO_PKG_VERSION"));
+    say!(log, "parameters: {}", parameters.join(" "));
 }
 
-/// Validate arguments, collect inputs, run the analysis, and write output files.
+/// Validate arguments, collect inputs, run the analysis, and write output files. What
+/// is printed is also written to `<prefix>.log`, with the run time or the error that
+/// stopped the run.
 pub fn run_with_args(args: Args) -> anyhow::Result<()> {
+    let paths = output::output_paths(&args.output);
+    let log = RunLog::create(&paths.log)?;
+    let result = run(&args, &paths, &log);
+    let closed = log.finish(&result);
+    result.and(closed)
+}
+
+fn run(args: &Args, paths: &OutputPaths, log: &RunLog) -> anyhow::Result<()> {
     // Defaults and bounds are kept here so tests and the CLI share identical behavior.
     let (alphabet, k, constant) = resolve_alphabet_parameters(args.recode, args.k, args.constant)?;
-    print_startup_banner(&args, k, constant);
+    print_startup_banner(args, k, constant, log);
     anyhow::ensure!(
         (0.6..=1.0).contains(&args.min_freq),
         "min_freq must be between 0.6 and 1.0"
@@ -269,12 +286,12 @@ pub fn run_with_args(args: Args) -> anyhow::Result<()> {
         .map(std::path::Path::to_path_buf)
         .unwrap_or_else(|| std::path::PathBuf::from("."));
 
-    eprintln!("# process input files");
+    say!(log, "# process input files");
     // Genome mode creates temporary predicted proteomes next to the output prefix;
     // keeping the TempDir alive until the end guarantees those files remain readable.
     let mut genomes_tmpdir = None;
     if args.genomes {
-        eprintln!(" . predict proteins from bacterial genomes");
+        say!(log, " . predict proteins from bacterial genomes");
         let tmpdir = tempfile::Builder::new()
             .prefix("tmp_kamino_")
             .rand_bytes(6)
@@ -299,12 +316,14 @@ pub fn run_with_args(args: Args) -> anyhow::Result<()> {
         alphabet,
         args.threads,
         !args.genomes,
+        log,
     )?;
-    eprintln!("# analyse variant groups");
-    eprintln!(" . raw variant groups: {}", raw_groups.groups.len());
+    say!(log, "# analyse variant groups");
+    say!(log, " . raw variant groups: {}", raw_groups.groups.len());
 
     let sorted_groups = group_sorting::sort_and_deduplicate_groups(raw_groups, alphabet)?;
-    eprintln!(
+    say!(
+        log,
         " . sorted variant groups: {}",
         sorted_groups.raw_candidates.len()
     );
@@ -316,14 +335,15 @@ pub fn run_with_args(args: Args) -> anyhow::Result<()> {
         args.mask,
         args.threads,
     )?;
-    eprintln!(" . filtered variant groups: {}", res.partitions.len());
-    eprintln!(
+    say!(log, " . filtered variant groups: {}", res.partitions.len());
+    say!(
+        log,
         " . protein clusters: {}",
         res.partition_clusters.last().copied().unwrap_or(0)
     );
 
     let (alen, amiss, aconstant) = output::write_outputs(
-        &args.output,
+        paths,
         &res.species_names,
         res.concat,
         res.partitions,
@@ -331,15 +351,19 @@ pub fn run_with_args(args: Args) -> anyhow::Result<()> {
         res.partition_clusters,
         args.nj,
         args.threads,
+        log,
     )?;
 
-    eprintln!("# output files");
-    eprintln!(
+    say!(log, "# output files");
+    say!(
+        log,
         " . alignment: length={} constant={:.1}% missing={:.1}%",
-        alen, aconstant, amiss
+        alen,
+        aconstant,
+        amiss
     );
     if args.nj {
-        eprintln!(" . NJ tree");
+        say!(log, " . NJ tree");
     }
     drop(genomes_tmpdir);
     Ok(())
