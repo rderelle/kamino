@@ -5,7 +5,7 @@
 
 <br><br>
 <p align="center">
-  <img src="logo_kamino.svg" alt="kamino logo" width="400">
+  <img src="https://raw.githubusercontent.com/rderelle/kamino/main/images/logo_kamino.svg" alt="kamino logo" width="400">
 </p>
 
 <br><br>
