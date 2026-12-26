@@ -36,7 +36,7 @@
 //! estimated (since v2.5.0):
 //!
 //! <p align="center">
-//!   <img src="https://raw.githubusercontent.com/rderelle/kamino/main/images/wokflow_kamino.svg" alt="kamino workflow" width="100%">
+//!   <img src="https://raw.githubusercontent.com/rderelle/kamino/main/images/workflow_kamino.svg" alt="kamino workflow" width="100%">
 //! </p>
 //!
 //! 1. **Pass 1: count.** The occupancy of each k-mer is the number of samples containing it.
@@ -119,8 +119,9 @@
 //!
 //! # Output
 //!
-//! `--output` is a filename prefix, not a directory. With the default prefix `kamino`, the
-//! application writes:
+//! `--output` is a filename prefix, not a directory. It can include a directory, which is
+//! created if it does not exist (for example, `-o results/run1`). With the default prefix
+//! `kamino`, the application writes:
 //!
 //! - `kamino_alignment.fas` — the concatenated amino-acid alignment;
 //! - `kamino_missing.tsv` — the percentage of missing or masked sites per sample;
@@ -224,7 +225,7 @@ pub struct Args {
     #[arg(short = 'I', long = "input-file", help_heading = "Main parameters")]
     pub input_file: Option<std::path::PathBuf>,
 
-    /// Prefix for output files
+    /// Prefix for output files; its directory is created if needed.
     #[arg(
         short,
         long,
@@ -333,9 +334,13 @@ fn print_startup_banner(args: &Args, k: usize, constant: usize, log: &RunLog) {
 
 /// Validate arguments, collect inputs, run the analysis, and write output files. What
 /// is printed is also written to `<prefix>.log`, with the run time or the error that
-/// stopped the run.
+/// stopped the run. The directory of the output files is created if it does not exist.
 pub fn run_with_args(args: Args) -> anyhow::Result<()> {
     let paths = output::output_paths(&args.output);
+    if let Some(dir) = args.output.parent() {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("cannot create the output directory {}", dir.display()))?;
+    }
     let log = RunLog::create(&paths.log)?;
     let result = run(&args, &paths, &log);
     let closed = log.finish(&result);
