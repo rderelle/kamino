@@ -5,12 +5,12 @@
 //!
 //! <br>
 //!
-//! - [how it works](#how-it-works)
+//! - [How it works](#how-it-works)
 //! - [When the logic breaks down](#when-the-logic-breaks-down)
 //! - [Usage](#usage)
-//! - [input](#input)
-//! - [output](#output)
-//! - [parameters](#choosing-parameters)
+//! - [Input](#input)
+//! - [Output](#output)
+//! - [Choosing parameters](#choosing-parameters)
 //! - [Protein clusters](#protein-clusters-orthogroup-like-units)
 //!
 //! # How it works
