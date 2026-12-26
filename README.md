@@ -14,6 +14,8 @@ Builds an amino acid alignment in a reference-free, alignment-free manner from a
 
 See [documentation](https://docs.rs/kamino-cli/latest/kamino_cli/)
 
+<br>
+
 ## Installation
 ```bash
 conda install bioconda::kamino
